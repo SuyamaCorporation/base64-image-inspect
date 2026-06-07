@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Base64画像インスペクタ</title>
+<script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+<div class="max-w-4xl mx-auto p-4 sm:p-6">
+  <header class="mb-6">
+    <h1 class="text-2xl font-bold">Base64画像インスペクタ</h1>
+    <p class="text-sm text-slate-600 mt-1">Base64文字列（data URI 可）からのプレビュー＋メタ情報抽出、または画像ファイルから Base64 への双方向変換。注記: 本ツールは開発支援目的であり、法的助言ではありません。</p>
+  </header>
+
+  <nav class="mb-4 flex gap-2" role="tablist" aria-label="モード切替">
+    <button id="tabDecode" role="tab" aria-selected="true" class="px-4 py-2 rounded bg-indigo-600 text-white font-semibold">Base64→画像</button>
+    <button id="tabEncode" role="tab" aria-selected="false" class="px-4 py-2 rounded bg-slate-200 text-slate-700 font-semibold">画像→Base64</button>
+  </nav>
+
+  <section id="paneDecode" class="bg-white rounded shadow p-4 mb-4">
+    <div class="mb-3">
+      <label for="b64Input" class="block text-sm font-semibold mb-1">Base64 文字列 / data URI</label>
+      <textarea id="b64Input" rows="5" class="w-full border border-slate-300 rounded px-3 py-2 font-mono text-xs" placeholder="data:image/png;base64,iVBORw0KGgo..." aria-label="Base64入力"></textarea>
+    </div>
+    <div class="flex gap-2 mb-3">
+      <button id="btnDecode" class="px-4 py-2 bg-indigo-600 text-white rounded">プレビュー＋解析</button>
+      <button id="btnClearDecode" class="px-3 py-2 bg-slate-200 text-slate-700 rounded text-sm">クリア</button>
+      <span id="decodeStatus" class="text-sm text-rose-600 self-center" aria-live="polite"></span>
+    </div>
+    <div class="grid md:grid-cols-2 gap-4">
+      <div>
+        <h3 class="text-sm font-semibold mb-1">プレビュー</h3>
+        <div id="previewBox" class="border border-slate-200 rounded p-2 bg-slate-50 min-h-[120px] flex items-center justify-center text-slate-400 text-sm" aria-label="画像プレビュー">（まだ画像はありません）</div>
+      </div>
+      <div>
+        <h3 class="text-sm font-semibold mb-1">メタ情報</h3>
+        <table class="w-full text-sm border border-slate-200" aria-label="画像メタ情報">
+          <tbody id="metaBody">
+            <tr><td class="px-2 py-1 bg-slate-100 font-semibold w-32">MIME</td><td id="metaMime" class="px-2 py-1 font-mono">-</td></tr>
+            <tr><td class="px-2 py-1 bg-slate-100 font-semibold">画像サイズ</td><td id="metaDim" class="px-2 py-1 font-mono">-</td></tr>
+            <tr><td class="px-2 py-1 bg-slate-100 font-semibold">ファイル容量</td><td id="metaBytes" class="px-2 py-1 font-mono">-</td></tr>
+            <tr><td class="px-2 py-1 bg-slate-100 font-semibold">エンコード長</td><td id="metaEnc" class="px-2 py-1 font-mono">-</td></tr>
+            <tr><td class="px-2 py-1 bg-slate-100 font-semibold">data URI 判定</td><td id="metaDataUri" class="px-2 py-1 font-mono">-</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <section id="paneEncode" class="bg-white rounded shadow p-4 mb-4 hidden">
+    <div class="mb-3">
+      <label for="fileInput" class="block text-sm font-semibold mb-1">画像ファイル選択</label>
+      <input id="fileInput" type="file" accept="image/*" class="block w-full text-sm" aria-label="画像ファイル">
+    </div>
+    <div class="mb-3 flex flex-wrap gap-4 items-center text-sm">
+      <label class="flex items-center gap-1"><input id="dataUriToggle" type="checkbox" checked> data URI 形式で出力</label>
+    </div>
+    <div class="mb-3">
+      <label for="b64Output" class="block text-sm font-semibold mb-1">Base64 出力</label>
+      <textarea id="b64Output" rows="6" readonly class="w-full border border-slate-300 rounded px-3 py-2 font-mono text-xs bg-slate-100" aria-label="Base64出力"></textarea>
+    </div>
+    <div class="flex gap-2">
+      <button id="btnCopy" class="px-4 py-2 bg-indigo-600 text-white rounded">コピー</button>
+      <span id="copyStatus" class="text-sm text-emerald-600 self-center" aria-live="polite"></span>
+    </div>
+  </section>
+
+  <section class="bg-white rounded shadow p-4">
+    <h2 class="text-lg font-semibold mb-2">最近の解析（最大5件・メタのみ保存）</h2>
+    <ul id="historyList" class="space-y-1 text-sm" aria-label="解析履歴"></ul>
+    <button id="btnClearHistory" class="mt-2 px-3 py-1 text-xs bg-rose-100 text-rose-700 rounded">履歴クリア</button>
+  </section>
+</div>
+
+<script>
+(function(){
+  const STORE_KEY = 'b64ImageInspect.history.v1';
+  const b64Input = document.getElementById('b64Input');
+  const previewBox = document.getElementById('previewBox');
+  const decodeStatus = document.getElementById('decodeStatus');
+  const metaMime = document.getElementById('metaMime');
+  const metaDim = document.getElementById('metaDim');
+  const metaBytes = document.getElementById('metaBytes');
+  const metaEnc = document.getElementById('metaEnc');
+  const metaDataUri = document.getElementById('metaDataUri');
+  const fileInput = document.getElementById('fileInput');
+  const dataUriToggle = document.getElementById('dataUriToggle');
+  const b64Output = document.getElementById('b64Output');
+  const copyStatus = document.getElementById('copyStatus');
+  const historyList = document.getElementById('historyList');
+
+  function formatBytes(n){
+    if(n < 1024) return n + ' B';
+    if(n < 1024*1024) return (n/1024).toFixed(2) + ' KB';
+    return (n/1024/1024).toFixed(2) + ' MB';
+  }
+
+  function parseInput(raw){
+    const trimmed = raw.trim().replace(/\s+/g, '');
+    let mime = '';
+    let b64 = trimmed;
+    let isDataUri = false;
+    const m = trimmed.match(/^data:([^;,]+)?(;base64)?,(.*)$/i);
+    if(m){
+      isDataUri = true;
+      mime = m[1] || '';
+      b64 = m[3] || '';
+    }
+    return { mime, b64, isDataUri };
+  }
+
+  function decodeAndInspect(){
+    decodeStatus.textContent = '';
+    const raw = b64Input.value;
+    if(!raw.trim()){ decodeStatus.textContent = '入力が空です'; return; }
+    const { mime, b64, isDataUri } = parseInput(raw);
+    let bytes;
+    try {
+      const bin = atob(b64);
+      bytes = new Uint8Array(bin.length);
+      for(let i=0;i<bin.length;i++) bytes[i] = bin.charCodeAt(i);
+    } catch(e){
+      decodeStatus.textContent = 'Base64デコードに失敗しました: ' + e.message;
+      return;
+    }
+    let sniffMime = mime || sniffMimeFromBytes(bytes);
+    if(!sniffMime) sniffMime = 'application/octet-stream';
+
+    const blob = new Blob([bytes], { type: sniffMime });
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => {
+      previewBox.innerHTML = '';
+      img.className = 'max-w-full max-h-64 object-contain';
+      img.alt = 'デコード結果プレビュー';
+      previewBox.appendChild(img);
+      metaMime.textContent = sniffMime;
+      metaDim.textContent = img.naturalWidth + ' × ' + img.naturalHeight + ' px';
+      metaBytes.textContent = formatBytes(bytes.length) + ' (' + bytes.length + ' B)';
+      metaEnc.textContent = b64.length + ' chars';
+      metaDataUri.textContent = isDataUri ? 'data URI 形式' : '純粋 Base64';
+      pushHistory({ mime: sniffMime, dim: img.naturalWidth + 'x' + img.naturalHeight, bytes: bytes.length, encLen: b64.length, at: new Date().toISOString() });
+    };
+    img.onerror = () => {
+      previewBox.innerHTML = '<div class="text-rose-600 text-sm">画像として表示できません（MIME: '+ escapeHtml(sniffMime) +'）</div>';
+      metaMime.textContent = sniffMime;
+      metaDim.textContent = '-';
+      metaBytes.textContent = formatBytes(bytes.length);
+      metaEnc.textContent = b64.length + ' chars';
+      metaDataUri.textContent = isDataUri ? 'data URI 形式' : '純粋 Base64';
+    };
+    img.src = url;
+  }
+
+  function sniffMimeFromBytes(b){
+    if(b.length >= 8 && b[0]===0x89 && b[1]===0x50 && b[2]===0x4E && b[3]===0x47) return 'image/png';
+    if(b.length >= 3 && b[0]===0xFF && b[1]===0xD8 && b[2]===0xFF) return 'image/jpeg';
+    if(b.length >= 6 && b[0]===0x47 && b[1]===0x49 && b[2]===0x46) return 'image/gif';
+    if(b.length >= 12 && b[0]===0x52 && b[1]===0x49 && b[2]===0x46 && b[3]===0x46 && b[8]===0x57 && b[9]===0x45 && b[10]===0x42 && b[11]===0x50) return 'image/webp';
+    if(b.length >= 5 && b[0]===0x3C && b[1]===0x3F && b[2]===0x78 && b[3]===0x6D) return 'image/svg+xml';
+    if(b.length >= 4 && b[0]===0x3C && b[1]===0x73 && b[2]===0x76 && b[3]===0x67) return 'image/svg+xml';
+    return '';
+  }
+
+  function escapeHtml(s){
+    return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  }
+
+  fileInput.addEventListener('change', () => {
+    const f = fileInput.files && fileInput.files[0];
+    if(!f) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = reader.result;
+      if(dataUriToggle.checked){
+        b64Output.value = dataUrl;
+      } else {
+        const idx = String(dataUrl).indexOf(',');
+        b64Output.value = idx >= 0 ? String(dataUrl).slice(idx+1) : String(dataUrl);
+      }
+    };
+    reader.readAsDataURL(f);
+  });
+
+  dataUriToggle.addEventListener('change', () => {
+    if(!b64Output.value) return;
+    const cur = b64Output.value;
+    if(dataUriToggle.checked && !cur.startsWith('data:')){
+      b64Output.value = 'data:application/octet-stream;base64,' + cur;
+    } else if(!dataUriToggle.checked && cur.startsWith('data:')){
+      const idx = cur.indexOf(',');
+      b64Output.value = idx >= 0 ? cur.slice(idx+1) : cur;
+    }
+  });
+
+  document.getElementById('btnCopy').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(b64Output.value);
+      copyStatus.textContent = 'コピーしました';
+      setTimeout(() => copyStatus.textContent = '', 2000);
+    } catch(e){
+      b64Output.select();
+      copyStatus.textContent = '手動でコピーしてください';
+    }
+  });
+
+  document.getElementById('btnDecode').addEventListener('click', decodeAndInspect);
+  document.getElementById('btnClearDecode').addEventListener('click', () => {
+    b64Input.value = '';
+    previewBox.innerHTML = '<span class="text-slate-400 text-sm">（まだ画像はありません）</span>';
+    metaMime.textContent = '-'; metaDim.textContent = '-'; metaBytes.textContent = '-'; metaEnc.textContent = '-'; metaDataUri.textContent = '-';
+    decodeStatus.textContent = '';
+  });
+
+  function loadHistory(){
+    try { return JSON.parse(localStorage.getItem(STORE_KEY) || '[]'); }
+    catch(e){ return []; }
+  }
+  function pushHistory(item){
+    const arr = loadHistory();
+    arr.unshift(item);
+    localStorage.setItem(STORE_KEY, JSON.stringify(arr.slice(0,5)));
+    renderHistory();
+  }
+  function renderHistory(){
+    const arr = loadHistory();
+    historyList.innerHTML = '';
+    if(arr.length === 0){
+      historyList.innerHTML = '<li class="text-slate-500">（履歴なし）</li>';
+      return;
+    }
+    arr.forEach(item => {
+      const li = document.createElement('li');
+      li.className = 'border-b border-slate-100 pb-1 text-xs font-mono';
+      li.textContent = item.at.slice(0,19).replace('T',' ') + ' | ' + item.mime + ' | ' + item.dim + ' | ' + formatBytes(item.bytes) + ' | enc=' + item.encLen;
+      historyList.appendChild(li);
+    });
+  }
+
+  document.getElementById('btnClearHistory').addEventListener('click', () => {
+    if(confirm('履歴を全削除しますか？')){ localStorage.removeItem(STORE_KEY); renderHistory(); }
+  });
+
+  function switchTab(name){
+    const isDecode = name === 'decode';
+    document.getElementById('tabDecode').setAttribute('aria-selected', isDecode);
+    document.getElementById('tabEncode').setAttribute('aria-selected', !isDecode);
+    document.getElementById('tabDecode').className = 'px-4 py-2 rounded font-semibold ' + (isDecode ? 'bg-indigo-600 text-white' : 'bg-slate-200 text-slate-700');
+    document.getElementById('tabEncode').className = 'px-4 py-2 rounded font-semibold ' + (!isDecode ? 'bg-indigo-600 text-white' : 'bg-slate-200 text-slate-700');
+    document.getElementById('paneDecode').classList.toggle('hidden', !isDecode);
+    document.getElementById('paneEncode').classList.toggle('hidden', isDecode);
+  }
+  document.getElementById('tabDecode').addEventListener('click', () => switchTab('decode'));
+  document.getElementById('tabEncode').addEventListener('click', () => switchTab('encode'));
+
+  renderHistory();
+})();
+</script>
+</body>
+</html>
